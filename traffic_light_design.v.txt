@@ -1,0 +1,102 @@
+//------------------------------------------------------------------------------
+// Module: traffic_light_controller
+// Description: 4-state Moore FSM for a 2-way intersection (Main Road & Side Road)
+//              with side-road sensor input and parameterized phase durations.
+//------------------------------------------------------------------------------
+module traffic_light_controller #(
+    parameter integer MAIN_GREEN_CYCLES = 10,
+    parameter integer YELLOW_CYCLES     = 3,
+    parameter integer SIDE_GREEN_CYCLES = 6
+)(
+    input  wire       clk,
+    input  wire       rst_n,        // Active-low synchronous reset
+    input  wire       side_sensor,  // 1 = vehicle waiting on side road
+    output reg  [2:0] main_light,   // {Red, Yellow, Green}
+    output reg  [2:0] side_light    // {Red, Yellow, Green}
+);
+
+    // Light encoding: {Red, Yellow, Green}
+    localparam [2:0] LIGHT_RED    = 3'b100;
+    localparam [2:0] LIGHT_YELLOW = 3'b010;
+    localparam [2:0] LIGHT_GREEN  = 3'b001;
+
+    // FSM State Encoding
+    localparam [1:0] S_MAIN_GREEN  = 2'b00;
+    localparam [1:0] S_MAIN_YELLOW = 2'b01;
+    localparam [1:0] S_SIDE_GREEN  = 2'b10;
+    localparam [1:0] S_SIDE_YELLOW = 2'b11;
+
+    reg [1:0]  current_state, next_state;
+    reg [31:0] timer;
+
+    // 1. State Register & Cycle Timer (Sequential Logic)
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            current_state <= S_MAIN_GREEN;
+            timer         <= 32'd0;
+        end else begin
+            current_state <= next_state;
+            if (current_state != next_state)
+                timer <= 32'd0;
+            else
+                timer <= timer + 32'd1;
+        end
+    end
+
+    // 2. Next-State Logic (Combinational Logic)
+    always @(*) begin
+        next_state = current_state;
+        case (current_state)
+            S_MAIN_GREEN: begin
+                // Stay green for at least MAIN_GREEN_CYCLES, then switch if side car waits
+                if ((timer >= MAIN_GREEN_CYCLES - 1) && side_sensor)
+                    next_state = S_MAIN_YELLOW;
+            end
+
+            S_MAIN_YELLOW: begin
+                if (timer >= YELLOW_CYCLES - 1)
+                    next_state = S_SIDE_GREEN;
+            end
+
+            S_SIDE_GREEN: begin
+                // Return to main road after max duration or once side road clears
+                if ((timer >= SIDE_GREEN_CYCLES - 1) || !side_sensor)
+                    next_state = S_SIDE_YELLOW;
+            end
+
+            S_SIDE_YELLOW: begin
+                if (timer >= YELLOW_CYCLES - 1)
+                    next_state = S_MAIN_GREEN;
+            end
+
+            default: next_state = S_MAIN_GREEN;
+        endcase
+    end
+
+    // 3. Moore Output Logic (Combinational Logic)
+    always @(*) begin
+        case (current_state)
+            S_MAIN_GREEN: begin
+                main_light = LIGHT_GREEN;
+                side_light = LIGHT_RED;
+            end
+            S_MAIN_YELLOW: begin
+                main_light = LIGHT_YELLOW;
+                side_light = LIGHT_RED;
+            end
+            S_SIDE_GREEN: begin
+                main_light = LIGHT_RED;
+                side_light = LIGHT_GREEN;
+            end
+            S_SIDE_YELLOW: begin
+                main_light = LIGHT_RED;
+                side_light = LIGHT_YELLOW;
+            end
+            default: begin
+                main_light = LIGHT_RED;
+                side_light = LIGHT_RED;
+            end
+        endcase
+    end
+
+endmodule
